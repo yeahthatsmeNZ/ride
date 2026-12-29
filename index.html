@@ -22,6 +22,10 @@
   .jump button{min-height:44px;font-size:15px;padding:0 16px;border-color:#55565a}
   #sub{position:fixed;left:0;right:0;bottom:max(28px,env(safe-area-inset-bottom));z-index:5;text-align:center;padding:0 24px;font-size:18px;line-height:1.4;
     text-shadow:0 0 6px #000,0 0 3px #000;pointer-events:none}
+  #note{position:fixed;left:12px;right:12px;top:max(66px,calc(env(safe-area-inset-top) + 58px));z-index:6;background:#f4f2ec;color:#1d1c19;border-radius:18px;padding:12px 16px;font-size:18px;line-height:1.35;
+    transform:translateY(-220px);transition:transform .35s ease-out;pointer-events:none}
+  #note.on{transform:none} #note b{display:block;font-size:14px;font-weight:600;color:#6d695f;margin-bottom:2px} #note.mine{background:#2f7d6d;color:#fff} #note.mine b{color:#d5ebe5}
+  @media (prefers-reduced-motion:reduce){#note{transition:none}}
   #back{position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;z-index:6;min-height:44px;font-size:15px;padding:0 16px;background:rgba(0,0,0,.5);border-color:#77787c}
 </style>
 </head>
@@ -41,10 +45,12 @@
     <button id="flat">Watch on this screen</button>
   </div>
   <label><input type="checkbox" id="hunter" checked> Something follows you</label>
+  <p>No sound? Turn the volume up and take your phone off silent.</p>
   <div class="row jump">
     <button data-t="0">From the corridor</button><button data-t="36">From the ocean</button><button data-t="79">From the kitchen</button>
   </div>
 </div>
+<div id="note" aria-live="polite"><b id="noteWho"></b><span id="noteMsg"></span></div>
 <div id="sub" aria-live="polite"></div>
 <button id="back" hidden>Stop</button>
 
@@ -64,9 +70,11 @@ let t = 0, playing = false, hunterOn = true, torchOn = false, startAt = 0, evInd
 /* ---------- sound: all made in code ---------- */
 const A = {};
 function initAudio(){
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){} // lets iPhones play even on silent
   if (A.ctx) { A.ctx.resume(); return; }
   const c = A.ctx = new (window.AudioContext||window.webkitAudioContext)();
-  A.out = c.createGain(); A.out.gain.value = .9;
+  c.resume(); const k=c.createBufferSource(); k.buffer=c.createBuffer(1,1,22050); k.connect(c.destination); k.start(0); // wakes the sound inside your tap
+  A.out = c.createGain(); A.out.gain.value = 1.5;
   const comp = c.createDynamicsCompressor(); A.out.connect(comp); comp.connect(c.destination);
   const len = c.sampleRate*3, imp = c.createBuffer(2,len,c.sampleRate);
   for (let ch=0;ch<2;ch++){ const d=imp.getChannelData(ch); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3); }
@@ -101,10 +109,29 @@ function say(who,text,hold=5){
   try { s.cancel(); const u=new SpeechSynthesisUtterance(text); u.lang='en-GB'; u.rate = who==='HOME'?.95:.82; u.pitch = who==='HOME'?1.25:.8; u.volume=.9; s.speak(u); } catch(e){}
 }
 
+/* ---------- texts from home ---------- */
+const thread=[]; let typing=false, lastText=-99, noteUntil=0;
+const homeSec = x => 8*3600+(x<T.doors?x:x+Math.pow(x-T.doors,3.05)*2.4);
+function stamp(sec){ const h=Math.floor(sec/3600%24), m=String(Math.floor(sec/60%60)).padStart(2,'0'); return 'Day '+Math.floor(sec/86400)+', '+(h%12||12)+'.'+m+(h<12?'am':'pm'); }
+function text(msg,mine){
+  typing=false; thread.push({msg,mine,at:stamp(homeSec(t))}); lastText=t; drawPhone();
+  if(mine) blip(500,1100,.16,.18,'sine',false); else { blip(1175,1175,.22,.3,'sine'); setTimeout(()=>blip(1568,1568,.4,.3,'sine'),130); buzz(.6,120); setTimeout(()=>buzz(.6,120),220); }
+  if(innerHeight>innerWidth && !sceneEl.is('vr-mode')){ $('note').classList.toggle('mine',!!mine); $('noteWho').textContent=(mine?'You':'Home')+' · '+stamp(homeSec(t)); $('noteMsg').textContent=msg; $('note').classList.add('on'); noteUntil=t+5.5; }
+}
+function drawPhone(){
+  const g=phoneTex.g,W=432,H=768; g.fillStyle='#f4f2ec'; g.fillRect(0,0,W,H);
+  let y=H-34; const wrap=m=>{ g.font='34px Helvetica,Arial'; const L=[]; let l=''; for(const w of m.split(' ')){ if(g.measureText(l+w).width>286){ L.push(l.trim()); l=''; } l+=w+' '; } L.push(l.trim()); return L; };
+  if(typing){ g.fillStyle='#dcd8cd'; g.beginPath(); g.roundRect(22,y-56,112,56,28); g.fill(); g.fillStyle='#8b877c'; for(let i=0;i<3;i++){ g.beginPath(); g.arc(52+i*26,y-28,7,0,7); g.fill(); } y-=74; }
+  for(let i=thread.length-1;i>=0&&y>90;i--){ const m=thread[i],L=wrap(m.msg),h=L.length*42+26,w=Math.max(...L.map(l=>g.measureText(l).width))+44,x=m.mine?W-22-w:22;
+    g.fillStyle=m.mine?'#2f7d6d':'#dcd8cd'; g.beginPath(); g.roundRect(x,y-h,w,h,26); g.fill(); g.fillStyle=m.mine?'#fff':'#1d1c19'; L.forEach((l,j)=>g.fillText(l,x+22,y-h+44+j*42)); y-=h+12;
+    g.fillStyle='#7b776d'; g.font='22px Helvetica,Arial'; g.textAlign=m.mine?'right':'left'; g.fillText(m.at,m.mine?W-30:30,y); g.textAlign='left'; y-=36; }
+  g.fillStyle='#e7e3d8'; g.fillRect(0,0,W,84); g.fillStyle='#1d1c19'; g.textAlign='center'; g.font='bold 34px Helvetica,Arial'; g.fillText('Home',W/2,54); g.textAlign='left'; phoneTex.needsUpdate=true;
+}
+
 /* ---------- canvas pictures ---------- */
 function canvasTex(w,h,draw){ const c=document.createElement('canvas'); c.width=w; c.height=h; const g=c.getContext('2d'); draw&&draw(g,w,h);
   const x=new THREE.CanvasTexture(c); x.colorSpace=THREE.SRGBColorSpace; x.anisotropy=4; x.g=g; return x; }
-const talkTex = canvasTex(768,256), shipTex = canvasTex(320,192), homeTex = canvasTex(320,192);
+const talkTex = canvasTex(768,256), shipTex = canvasTex(320,192), homeTex = canvasTex(320,192), phoneTex = canvasTex(432,768);
 function drawTalk(who,text){
   const g=talkTex.g; g.fillStyle='#07100f'; g.fillRect(0,0,768,256);
   if(text){ g.fillStyle = who==='HOME'?'#ffb95e':'#7fd6c2'; g.font='26px Helvetica,Arial'; g.fillText(who||'HINT',32,48); g.fillStyle='#f2f0ea'; g.font='44px Helvetica,Arial';
@@ -299,6 +326,10 @@ function buildPod(){
   add(c,new THREE.PlaneGeometry(.6,.2),bas(0xffffff,{map:talkTex,fog:false}),0,.02,.001); add(c,new THREE.PlaneGeometry(.25,.15),bas(0xffffff,{map:shipTex,fog:false}),-.45,.035,.001); add(c,new THREE.PlaneGeometry(.25,.15),bas(0xffffff,{map:homeTex,fog:false}),.45,.035,.001);
   G.leds=[]; for(let i=0;i<9;i++) G.leds.push(add(c,box(.022,.012,.012),bas(0x7fd6c2,{fog:false}),(i-4)*.06,-.115,.004)); add(g,cyl(.09,.16,.62,16),dark,0,.35,-.86);
   for(const s of [-1,1]){ add(g,box(.09,.05,.42),dark,s*.36,.72,-.08); add(g,box(.05,.6,.05),dark,s*.36,.42,.05); } add(g,box(.62,.1,.55),dark,0,.42,.08);
+  // phone in a holder on your left
+  const ph=G.phone=new THREE.Group(); ph.position.set(-.55,1.10,-.70); ph.rotation.set(-.08,.74,0,'YXZ'); g.add(ph);
+  G.phoneEdge=add(ph,box(.182,.318,.008),bas(0x1a1c1d,{fog:false}),0,0,-.007); add(ph,box(.176,.312,.012),bas(0x0b0c0d,{fog:false}),0,0,-.006);
+  G.phoneFace=add(ph,new THREE.PlaneGeometry(.164,.292),bas(0xffffff,{map:phoneTex,fog:false}),0,0,.0015); add(g,cyl(.012,.016,.2,10),dark,-.555,.86,-.73);
   G.podLight=new THREE.PointLight(0xbfe6e0,.6,4,1.5); G.podLight.position.set(0,1.0,-.35); g.add(G.podLight);
 }
 
@@ -344,9 +375,15 @@ const events=[
   [70.5,()=>hunterOn&&say('SHIP','I said there is no light.')],
   [T.bang,()=>{ if(hunterOn){ thud(); buzz(1,400); } }],
   [T.home+1.5,()=>say('SHIP','Look. You are home.')],
-  [97,()=>say('HOME','Dinner is nearly ready. Where did you get to?',5.5)],
+  [6,()=>text('Safe trip! Text me when you get there x')],
+  [43.5,()=>text('Did you get there ok?')],
+  [60,()=>text('You have gone quiet. Just let me know you are ok')],
+  [86,()=>text('We are leaving your plate out')],
+  [96,()=>text('Dinner is nearly ready. Where did you get to?')],
+  [100.5,()=>text('Nearly home x',true)],   // you never wrote this
+  [106.5,()=>{ typing=true; drawPhone(); }],
   [104,()=>say('SHIP','The kettle is always on.',5)]
-];
+].sort((a,b)=>a[0]-b[0]);
 let lastTick=-1, lastBeat=-1;
 const J=new THREE.Matrix4(), tmp=new THREE.Vector3(), tp=new THREE.Vector3(), td=new THREE.Vector3(), col=new THREE.Color();
 
@@ -392,7 +429,9 @@ function update(dt){
   const gone=ss(T.dissolve,T.dissolve+3,t); G.hullMat.opacity=G.rimMat.opacity=1-gone; for(const o of [G.pod.children[0],G.pod.children[1],G.bolts]) o.visible=gone<.99;
   const flick=(t>T.bang&&t<T.home&&hunterOn)?0:1; G.podLight.intensity=(inC?.7:.4)*flick*(1-gone*.5); G.hemi.intensity=(t<T.exit?2.4:t<T.splash?1.1:.35+.25*kit)*(flick?1:.12)+gone*.35; G.hemi.color.set(kit>.5?0xffe2bd:0xdfeef2);
   G.leds.forEach((l,i)=>l.material.color.set(flick&&(Math.floor(now*3)+i)%9<6?0x7fd6c2:0x10201d));
-  const sec=Math.floor(t); if(sec!==lastTick){ lastTick=sec; const s=T.doors, home=8*3600+(t<s?t:t+Math.pow(t-s,3.05)*2.4); drawClock(shipTex,'Ship',8*3600+t,'#7fd6c2'); drawClock(homeTex,'Home',home,'#ffb95e'); if(playing&&t>T.arrive-4) blip(sec%2?1500:1250,900,.04,.05,'square',false); }
+  const sec=Math.floor(t); if(sec!==lastTick){ lastTick=sec; const home=homeSec(t); drawClock(shipTex,'Ship',8*3600+t,'#7fd6c2'); drawClock(homeTex,'Home',home,'#ffb95e'); if(playing&&t>T.arrive-4) blip(sec%2?1500:1250,900,.04,.05,'square',false); }
+  const since=t-lastText, lit=playing?.30+.70*Math.exp(-Math.max(0,since-6)*.5):.3; G.phoneFace.material.color.setScalar(lastText<0?.12:lit); G.phoneEdge.material.color.setRGB(...(since>=0&&since<3?[.9*(.5+.5*Math.sin(since*9)),.6*(.5+.5*Math.sin(since*9)),.2]:[.02,.02,.02]));
+  if(noteUntil&&t>noteUntil){ noteUntil=0; $('note').classList.remove('on'); }
   // fade: black at both ends, white at the splash, black after the bang
   let black=Math.max(1-ss(0,3,t),ss(T.fade,T.fade+4,t)), white=t<T.splash?0:Math.exp(-(t-T.splash)*2.2)*.85; if(hunterOn&&t>T.bang) black=Math.max(black,1-ss(T.bang+.9,T.home+.8,t)); if(!playing&&!ended) black=0;
   const fm=G.fade.material; fm.color.set(white>black?0xbfe9f0:0); fm.opacity=Math.max(black,white); G.fade.visible=fm.opacity>.004;
@@ -405,10 +444,10 @@ function update(dt){
 }
 
 function begin(from){
-  initAudio(); t=from; startAt=from; evIndex=events.findIndex(e=>e[0]>=from); if(evIndex<0) evIndex=events.length; ended=false; playing=true; torchOn=false; subUntil=0; lastBeat=-1; $('sub').textContent=''; drawTalk('',''); G.endCard.visible=false; hunterOn=$('hunter').checked; $('menu').hidden=true; $('back').hidden=false;
+  initAudio(); t=from; startAt=from; evIndex=events.findIndex(e=>e[0]>=from); if(evIndex<0) evIndex=events.length; ended=false; playing=true; torchOn=false; subUntil=0; lastBeat=-1; lastText=-99; typing=false; noteUntil=0; $('note').classList.remove('on'); thread.length=0; if(from>43) thread.push({msg:'Safe trip! Text me when you get there x',at:stamp(homeSec(6))}); drawPhone(); $('sub').textContent=''; drawTalk('',''); G.endCard.visible=false; hunterOn=$('hunter').checked; $('menu').hidden=true; $('back').hidden=false;
 }
 function finish(){ playing=false; ended=true; window.speechSynthesis&&speechSynthesis.cancel(); if(sceneEl.is('vr-mode')) G.endCard.visible=true; else stop(); }
-function stop(){ playing=false; ended=false; torchOn=false; window.speechSynthesis&&speechSynthesis.cancel(); t=1; subUntil=0; $('sub').textContent=''; drawTalk('',''); $('menu').hidden=false; $('back').hidden=true; G.endCard.visible=false; }
+function stop(){ playing=false; ended=false; torchOn=false; window.speechSynthesis&&speechSynthesis.cancel(); t=1; subUntil=0; $('note').classList.remove('on'); $('sub').textContent=''; drawTalk('',''); $('menu').hidden=false; $('back').hidden=true; G.endCard.visible=false; }
 
 function init(){
   scene=sceneEl.object3D; rig=$('rig').object3D; renderer=sceneEl.renderer; camera=sceneEl.camera; scene.fog=new THREE.FogExp2(0x01060a,0); G.gt=glowTex();
@@ -418,7 +457,7 @@ function init(){
   G.fade=add(camera,new THREE.SphereGeometry(.2,16,12),bas(0,{side:THREE.BackSide,transparent:true,depthTest:false,depthWrite:false,fog:false})); G.fade.renderOrder=100; G.fade.frustumCulled=false;
   const et=canvasTex(1024,512,(c)=>{ c.fillStyle='#f2f0ea'; c.textAlign='center'; c.font='300 72px Helvetica,Arial'; c.fillText('End of the first part',512,210); c.font='40px Helvetica,Arial'; c.fillStyle='#b9b8b3'; c.fillText('Pull the trigger to ride again',512,310); });
   G.endCard=add(scene,new THREE.PlaneGeometry(1.6,.8),bas(0xffffff,{map:et,transparent:true,depthTest:false,fog:false}),0,EYE,-2.2); G.endCard.renderOrder=101; G.endCard.visible=false;
-  setupControllers(); drawTalk('',''); t=1;
+  setupControllers(); drawTalk('',''); drawPhone(); t=1;
   const hold=[G.corridor,G.sea,G.ocean,G.giant,G.hunter,G.kitchen,G.plankton,G.bubbles]; hold.forEach(o=>o.visible=true); try{ renderer.compile(scene,camera); }catch(e){} // warm up so scene changes don't stutter
   AFRAME.registerSystem('ride',{ tick(_,dt){ dt=Math.min(dt/1000,.1); if(playing){ t+=dt; if(t>=END) finish(); } update(dt); } });
 
